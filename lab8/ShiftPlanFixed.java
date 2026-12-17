@@ -11,12 +11,12 @@ import java.util.List;
 
 public class ShiftPlanFixed {
 
-    private static int failedChecks = 0;
-
     public static void main(String[] args) throws Exception {
         System.out.println("--- Самопроверка ShiftPlanFixed ---");
 
+        SelfCheck selfCheck = new SelfCheck();
         ShiftPlanner planner = new ShiftPlanner();
+        List<Path> tempFiles = new ArrayList<>();
 
         // 1. Характеризующий тест: на корректных данных состав наряда совпадает с исходной версией
         List<Brigade> validBrigades = new ArrayList<>();
@@ -25,10 +25,11 @@ public class ShiftPlanFixed {
         validBrigades.add(new Brigade("Сидоров", 7.5, true));
         validBrigades.add(new Brigade("Козлов", 9.0, true));
         Path validFile = Files.createTempFile("shift-plan-", ".txt");
+        tempFiles.add(validFile);
         String validPlan = planner.make(validBrigades, 3, validFile);
-        check("характеризующий тест: состав наряда сохранён",
+        selfCheck.check("характеризующий тест: состав наряда сохранён",
                 "Иванов; Петров; Сидоров; ".equals(validPlan));
-        check("файл наряда записан и совпадает с результатом",
+        selfCheck.check("файл наряда записан и совпадает с результатом",
                 Files.readString(validFile, StandardCharsets.UTF_8).equals(validPlan));
 
         // 2. Фильтрация недопущенных бригад и бригад с часами больше 10 без изменения входного списка
@@ -38,10 +39,11 @@ public class ShiftPlanFixed {
         mixedBrigades.add(new Brigade("Сидоров", 4.5, false));
         mixedBrigades.add(new Brigade("Козлов", 8.0, true));
         Path mixedFile = Files.createTempFile("shift-plan-", ".txt");
+        tempFiles.add(mixedFile);
         String filteredPlan = planner.make(mixedBrigades, 2, mixedFile);
-        check("фильтрация исключает часы > 10 и недопущенных",
+        selfCheck.check("фильтрация исключает часы > 10 и недопущенных",
                 "Петров; Козлов; ".equals(filteredPlan));
-        check("исходный список бригад не изменяется", mixedBrigades.size() == 4);
+        selfCheck.check("исходный список бригад не изменяется", mixedBrigades.size() == 4);
 
         // 3. Граница 10.0 включается, 10.1 исключается
         List<Brigade> boundaryBrigades = new ArrayList<>();
@@ -49,19 +51,21 @@ public class ShiftPlanFixed {
         boundaryBrigades.add(new Brigade("Сверх", 10.1, true));
         boundaryBrigades.add(new Brigade("Резерв", 5.0, true));
         Path boundaryFile = Files.createTempFile("shift-plan-", ".txt");
+        tempFiles.add(boundaryFile);
         String boundaryPlan = planner.make(boundaryBrigades, 2, boundaryFile);
-        check("граница 10.0 включается, а 10.1 исключается",
+        selfCheck.check("граница 10.0 включается, а 10.1 исключается",
                 "Граница; Резерв; ".equals(boundaryPlan));
 
         // 4. Журнал ведётся экземпляром планировщика и содержит записи о сформированных нарядах
-        check("журнал планировщика содержит записи о нарядах",
+        selfCheck.check("журнал планировщика содержит записи о нарядах",
                 planner.getLog().size() == 3
                         && planner.getLog().get(0).endsWith("наряд сформирован"));
 
         // 5. Нехватка бригад приводит к осмысленному IllegalArgumentException
-        expectIllegalArgument("нехватка бригад приводит к IllegalArgumentException", () -> {
+        selfCheck.expectIllegalArgument("нехватка бригад приводит к IllegalArgumentException", () -> {
             try {
                 Path file = Files.createTempFile("shift-plan-", ".txt");
+                tempFiles.add(file);
                 planner.make(mixedBrigades, 3, file);
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
@@ -69,17 +73,19 @@ public class ShiftPlanFixed {
         });
 
         // 6. Некорректные аргументы метода make отклоняются
-        expectIllegalArgument("need <= 0 отклоняется с IllegalArgumentException", () -> {
+        selfCheck.expectIllegalArgument("need <= 0 отклоняется с IllegalArgumentException", () -> {
             try {
                 Path file = Files.createTempFile("shift-plan-", ".txt");
+                tempFiles.add(file);
                 planner.make(validBrigades, 0, file);
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
         });
-        expectIllegalArgument("null-список бригад отклоняется с IllegalArgumentException", () -> {
+        selfCheck.expectIllegalArgument("null-список бригад отклоняется с IllegalArgumentException", () -> {
             try {
                 Path file = Files.createTempFile("shift-plan-", ".txt");
+                tempFiles.add(file);
                 planner.make(null, 1, file);
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
@@ -87,32 +93,43 @@ public class ShiftPlanFixed {
         });
 
         // 7. Некорректные данные бригады отклоняются конструктором
-        expectIllegalArgument("пустая фамилия отклоняется с IllegalArgumentException", () ->
+        selfCheck.expectIllegalArgument("пустая фамилия отклоняется с IllegalArgumentException", () ->
                 new Brigade("   ", 5.0, true));
-        expectIllegalArgument("отрицательные часы отклоняются с IllegalArgumentException", () ->
+        selfCheck.expectIllegalArgument("отрицательные часы отклоняются с IllegalArgumentException", () ->
                 new Brigade("Иванов", -1.0, true));
 
-        // 8. Ошибка записи файла не проглатывается
-        expectUncheckedIo("ошибка записи файла приводит к UncheckedIOException", () -> {
-            Path badPath = Path.of("nonexistent_dir_lab8", "наряд.txt");
-            planner.make(validBrigades, 1, badPath);
-        });
-
-        if (failedChecks > 0) {
-            throw new AssertionError("не пройдено проверок: " + failedChecks);
+        // 8. Ошибка записи файла не проглатывается; путь детерминированно недоступен
+        Path badDirectory = Files.createTempDirectory("shift-plan-bad-");
+        try {
+            selfCheck.expectUncheckedIo("ошибка записи файла приводит к UncheckedIOException", () -> {
+                Path badPath = badDirectory.resolve("missing-subdir").resolve("наряд.txt");
+                planner.make(validBrigades, 1, badPath);
+            });
+        } finally {
+            Files.deleteIfExists(badDirectory);
         }
+
+        for (Path tempFile : tempFiles) {
+            Files.deleteIfExists(tempFile);
+        }
+
+        selfCheck.assertAllChecksPassed();
         System.out.println();
         System.out.println("Все проверки пройдены.");
     }
+}
 
-    static void check(String checkName, boolean passed) {
+class SelfCheck {
+    private int failedChecks = 0;
+
+    void check(String checkName, boolean passed) {
         System.out.println((passed ? "[OK]   " : "[FAIL] ") + checkName);
         if (!passed) {
             failedChecks++;
         }
     }
 
-    static void expectIllegalArgument(String checkName, Runnable action) {
+    void expectIllegalArgument(String checkName, Runnable action) {
         boolean thrown = false;
         try {
             action.run();
@@ -122,7 +139,7 @@ public class ShiftPlanFixed {
         check(checkName, thrown);
     }
 
-    static void expectUncheckedIo(String checkName, Runnable action) {
+    void expectUncheckedIo(String checkName, Runnable action) {
         boolean thrown = false;
         try {
             action.run();
@@ -130,6 +147,12 @@ public class ShiftPlanFixed {
             thrown = true;
         }
         check(checkName, thrown);
+    }
+
+    void assertAllChecksPassed() {
+        if (failedChecks > 0) {
+            throw new AssertionError("не пройдено проверок: " + failedChecks);
+        }
     }
 }
 
@@ -158,10 +181,6 @@ class Brigade {
 
     double getHoursPerShift() {
         return hoursPerShift;
-    }
-
-    boolean isAdmitted() {
-        return admitted;
     }
 
     boolean isEligible() {
